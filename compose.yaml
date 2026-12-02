@@ -1,0 +1,13 @@
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_PATH: /app/data/pebble.db
+    volumes:
+      - pebble-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  pebble-data:
