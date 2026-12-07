@@ -4,6 +4,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      API_KEY: ${API_KEY:?Set API_KEY in your shell or .env file}
       DATABASE_PATH: /app/data/pebble.db
     volumes:
       - pebble-data:/app/data

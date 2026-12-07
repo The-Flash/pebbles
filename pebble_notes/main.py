@@ -1,10 +1,12 @@
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from typing import Iterator
 
-from fastapi import FastAPI, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -39,6 +41,10 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        api_key = os.environ.get("API_KEY", "")
+        if not api_key.strip():
+            raise RuntimeError("API_KEY must be set to a non-empty secret")
+        app.state.api_key = api_key.encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         with database() as connection:
             connection.execute(
@@ -59,6 +65,20 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+    def require_api_key(key: str | None = Depends(api_key_header)) -> None:
+        if key is None or not secrets.compare_digest(
+            key.encode("utf-8"), app.state.api_key
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing or invalid API key",
+                headers={"WWW-Authenticate": "APIKey"},
+            )
+
+    notes = APIRouter(prefix="/notes", dependencies=[Depends(require_api_key)])
+
     def find_note(connection: sqlite3.Connection, note_id: int) -> sqlite3.Row:
         row = connection.execute(
             "SELECT * FROM notes WHERE id = ?", (note_id,)
@@ -77,7 +97,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
             connection.execute("SELECT id FROM notes LIMIT 1").fetchone()
         return {"status": "ok"}
 
-    @app.post("/notes", response_model=Note, status_code=status.HTTP_201_CREATED)
+    @notes.post("", response_model=Note, status_code=status.HTTP_201_CREATED)
     def create_note(note: NoteInput, response: Response) -> dict:
         with database() as connection:
             cursor = connection.execute(
@@ -88,7 +108,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
         response.headers["Location"] = f"/notes/{saved['id']}"
         return saved
 
-    @app.get("/notes", response_model=list[Note])
+    @notes.get("", response_model=list[Note])
     def list_notes(
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
@@ -100,12 +120,12 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    @app.get("/notes/{note_id}", response_model=Note)
+    @notes.get("/{note_id}", response_model=Note)
     def get_note(note_id: int) -> dict:
         with database() as connection:
             return dict(find_note(connection, note_id))
 
-    @app.put("/notes/{note_id}", response_model=Note)
+    @notes.put("/{note_id}", response_model=Note)
     def update_note(note_id: int, note: NoteInput) -> dict:
         with database() as connection:
             find_note(connection, note_id)
@@ -115,7 +135,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
             )
             return dict(find_note(connection, note_id))
 
-    @app.delete("/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
+    @notes.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_note(note_id: int) -> Response:
         with database() as connection:
             cursor = connection.execute("DELETE FROM notes WHERE id = ?", (note_id,))
@@ -123,6 +143,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Note not found")
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    app.include_router(notes)
     return app
 
 
