@@ -24,7 +24,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```sh
 uv sync --locked
-uv run uvicorn pebble_notes.main:app --reload
+uv run uvicorn pebble_notes.main:app --reload --log-config pebble_notes/logging.json --no-access-log
 ```
 
 Open the interactive API documentation at <http://localhost:8000/docs>.
@@ -75,6 +75,26 @@ curl http://localhost:8000/notes -H "X-API-Key: $API_KEY"
 ```
 
 Titles are required and limited to 200 characters. Content is optional and limited to 10,000 characters. List requests return at most 100 notes. Compose binds the API to localhost.
+
+## Swagger documentation
+
+Open `/docs` for Swagger UI, `/redoc` for ReDoc, or `/openapi.json` for the OpenAPI schema. Notes and system endpoints are grouped separately. The documentation includes request examples, field constraints, pagination, error responses, and the `Location` header returned when a note is created.
+
+Click **Authorize** and enter the API key to call the Notes endpoints. The UI sends it in the `X-API-Key` header; system endpoints remain public.
+
+## Structured logging
+
+The Docker image and the local command above write one JSON object per log line to stdout. Uvicorn lifecycle/error logs use the same format; its default access log is disabled because the application emits a structured request log.
+
+Each `http_request` event contains a UTC timestamp, level, logger, generated request ID, method, route template, HTTP status, and duration in milliseconds. The `X-Request-ID` response header matches the logged request ID. Unexpected errors are logged at ERROR level with their exception class, without exception messages or tracebacks that could contain user data. Note changes are logged with their IDs, alongside application startup and shutdown events.
+
+```json
+{"timestamp":"2026-12-01T12:00:00+00:00","level":"INFO","logger":"pebble_notes.requests","event":"http_request","request_id":"a5a7af78349d422fbf425b1d37d52694","method":"GET","path":"/notes/{note_id}","status_code":200,"duration_ms":2.4}
+```
+
+Request headers, query strings, note titles/content, and arbitrary unmatched paths are excluded from application request logs. View logs with `docker compose logs -f api` or `kubectl logs deployment/pebbles-data-service -n default`.
+
+If you launch Uvicorn yourself, include `--log-config pebble_notes/logging.json --no-access-log` to use this configuration.
 
 ## Tests
 
