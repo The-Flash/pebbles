@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "disable_existing_loggers": false,
+  "formatters": {
+    "json": {"()": "pebble_notes.logging.JsonFormatter"}
+  },
+  "handlers": {
+    "stdout": {
+      "class": "logging.StreamHandler",
+      "formatter": "json",
+      "stream": "ext://sys.stdout"
+    }
+  },
+  "root": {"handlers": ["stdout"], "level": "INFO"},
+  "loggers": {
+    "uvicorn": {"handlers": [], "propagate": true, "level": "INFO"},
+    "uvicorn.error": {"handlers": [], "propagate": true, "level": "INFO"},
+    "uvicorn.access": {"handlers": [], "propagate": false}
+  }
+}
