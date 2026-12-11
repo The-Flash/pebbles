@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field
 
+from pebble_notes import __version__
 from pebble_notes.logging import RequestLoggingMiddleware
 
 logger = logging.getLogger("pebble_notes.app")
@@ -113,7 +114,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
             "**System** endpoints and this documentation are public. "
             "Responses include an `X-Request-ID` header for finding the request in logs."
         ),
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
         openapi_tags=[
             {

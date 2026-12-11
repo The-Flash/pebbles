@@ -2,6 +2,8 @@
 
 A small FastAPI server for storing notes, built as a simple application to practice deploying. SQLite stores notes in a local file; there are no external services or separate database containers.
 
+Versions and GHCR releases are generated automatically from Conventional Commits after merges to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for commit examples, bump rules, and release setup.
+
 Run all commands below from this repository's `pebble_notes/` directory. The nested `pebble_notes/` directory contains the Python package. The parent workspace can hold this application repository and a separate infrastructure/GitOps repository side by side.
 
 ## API key
