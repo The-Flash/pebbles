@@ -1,6 +1,6 @@
 [project]
 name = "pebble-notes"
-version = "0.1.0"
+version = "0.2.0"
 description = "A small, self-contained notes API built with FastAPI and SQLite."
 readme = "README.md"
 requires-python = ">=3.12"
