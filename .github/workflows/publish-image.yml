@@ -3,11 +3,17 @@ name: Publish image
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Finish publishing a release before starting another one on the same ref.
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   REGISTRY: ghcr.io
@@ -27,13 +33,72 @@ jobs:
       - name: Run tests
         run: uv run --locked pytest -q
 
-  build:
+  release:
     needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      released: ${{ steps.commit.outputs.released }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.15"
+
+      - name: Read current version
+        id: current
+        run: echo "version=$(uv version --short)" >> "$GITHUB_OUTPUT"
+
+      - name: Calculate version from Conventional Commits
+        id: next
+        uses: mathieudutour/github-tag-action@af99e60ce8132224b8e6ebab5023449fe256ed46 # v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          commit_analyzer_preset: conventionalcommits
+          initial_version: ${{ steps.current.outputs.version }}
+          release_branches: ^main$
+          default_bump: "false"
+          dry_run: "true"
+
+      - name: Update version and push release commit and tag
+        id: commit
+        env:
+          NEXT_VERSION: ${{ steps.next.outputs.new_version }}
+          NEXT_TAG: ${{ steps.next.outputs.new_tag }}
+        run: |
+          if [ -n "$NEXT_VERSION" ]; then
+            uv version --no-sync "$NEXT_VERSION"
+            uv lock --check
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pyproject.toml uv.lock
+            git commit -m "chore(release): ${NEXT_VERSION} [skip ci]"
+            git tag "$NEXT_TAG"
+            # Refuse concurrent main changes; publish both refs or neither.
+            git push --atomic origin HEAD:main "refs/tags/${NEXT_TAG}"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    if: >-
+      needs.release.outputs.released == 'true' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Build the bumped files, rather than the original merge commit.
+          ref: ${{ needs.release.outputs.sha }}
 
       - name: Compute image tags
         id: meta
@@ -64,7 +129,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.release.outputs.sha }}
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
