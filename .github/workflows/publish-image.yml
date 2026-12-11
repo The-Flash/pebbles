@@ -94,6 +94,8 @@ jobs:
       needs.release.outputs.released == 'true' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,6 +109,7 @@ jobs:
           short_sha=$(git rev-parse --short=7 HEAD)
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tags=${IMAGE_NAME}:${version},${IMAGE_NAME}:${version}-${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_NAME}:${version}-${short_sha}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@v3
 
@@ -133,3 +136,54 @@ jobs:
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  update-infra:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+    steps:
+      - name: Check infrastructure token
+        env:
+          INFRA_REPO_TOKEN: ${{ secrets.INFRA_REPO_TOKEN }}
+        run: |
+          if [ -z "$INFRA_REPO_TOKEN" ]; then
+            echo "::error::Set INFRA_REPO_TOKEN with Contents read/write access to The-Flash/pebble_infra."
+            exit 1
+          fi
+
+      - name: Check out infrastructure
+        uses: actions/checkout@v4
+        with:
+          repository: The-Flash/pebble_infra
+          ref: main
+          token: ${{ secrets.INFRA_REPO_TOKEN }}
+          path: infra
+
+      - name: Set up Kustomize
+        uses: imranismail/setup-kustomize@53f941b41dca13ed61874bbc6b4b6e1562877530 # v3.0.0
+        with:
+          kustomize-version: "5.8.3"
+
+      - name: Set black overlay image
+        working-directory: infra/overlays/black
+        run: kustomize edit set image "${IMAGE_NAME}=${IMAGE}"
+
+      - name: Validate black overlay
+        working-directory: infra
+        run: |
+          kustomize build overlays/black > "$RUNNER_TEMP/pebbles-black.yaml"
+          grep -Fqx "        image: ${IMAGE}" "$RUNNER_TEMP/pebbles-black.yaml"
+
+      - name: Commit black overlay image
+        working-directory: infra
+        run: |
+          if git diff --quiet -- overlays/black/kustomization.yaml; then
+            echo "Black already uses ${IMAGE}; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add overlays/black/kustomization.yaml
+          git commit -m "chore(black): deploy ${IMAGE}"
+          git push origin HEAD:main
